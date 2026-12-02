@@ -1,0 +1,28 @@
+name: Dart SDK CI
+
+on:
+  push:
+  pull_request:
+
+# Least privilege for a verification-only workflow: every job below only reads the checked-out
+# tree, so the run's GITHUB_TOKEN is narrowed to that regardless of the repository's default
+# grants. Declared at the workflow level so a job added later inherits the floor.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+        with:
+          sdk: "3.8"
+      - run: dart pub get
+      - run: dart analyze
+      # Verification only, never auto-fix: the SDK is generated formatted, so a changed file means
+      # either hand-edited custom code or a regenerate that was not committed.
+      - run: dart format --output=none --set-exit-if-changed .
+      # The smoke tests skip unless TEST_API_BASE_URL names a server, so this checks that they compile
+      # and load without calling the API.
+      - run: dart test
