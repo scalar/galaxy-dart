@@ -80,15 +80,20 @@ different fixes:
   all of them.
 - No Actions settings changes are required: the generated workflows declare their own
   permissions and never create pull requests.
-- If this package publishes through OIDC trusted publishing (for example PyPI or npm),
-  register the trusted publisher on the registry against the **`release-please.yml`**
-  workflow filename. Merging a release PR publishes from the `publish` job inside that
-  same workflow run (checked out at the released tag), so the automated path's OIDC
-  claims name that file — and, because nothing is dispatched, releasing works from any
-  release branch, not only the repository default branch. `sdk-release.yml` exists for
-  manual re-publishes at an existing tag; register it as an additional trusted publisher
-  only if you use it. If the publish job is configured with a deployment environment,
-  include that environment in the registration too.
+- This package publishes to pub.dev through OIDC, which pub.dev accepts only from a run whose
+  ref is the release tag. Merging a release PR therefore has the `publish` job of
+  **`release-please.yml`** dispatch **`sdk-release.yml`** at the tag it just cut, and that run
+  publishes. pub.dev enables automated publishing only on a package that already exists, so
+  publish the first version by hand with `dart pub publish`. Then, on the package's pub.dev
+  Admin tab, enable publishing from GitHub Actions for this repository with the tag pattern
+  `v{{version}}`, and tick **Enable publishing from `workflow_dispatch` events**. GitHub
+  dispatches only workflows on the repository's default branch, so when releases are cut on
+  another branch, `sdk-release.yml` has to be on the default branch as well.
+  To re-run a failed publish, run `sdk-release.yml` from the Actions tab at the release tag. If
+  the release is configured with a deployment environment, require that environment on pub.dev
+  too. The publish runs at the release tag, not at a branch, so the environment has to admit
+  `v*` tags: "Protected branches only" never does, so choose "Selected branches and tags" and
+  add a `v*` tag rule.
 
 ### Recommended, not required
 

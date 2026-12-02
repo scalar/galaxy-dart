@@ -21,7 +21,7 @@ Complete reference of every operation, grouped by resource. See [the README](./R
 ## Setup
 
 ```dart
-import 'package:scalar_galaxy/scalar_galaxy.dart';
+import 'package:galaxy_dart/galaxy_dart.dart';
 
 final client = GalaxyClient.fromEnvironment();
 ```

@@ -1,23 +1,23 @@
 ---
 name: scalar-galaxy-dart-sdk
-description: "Dart SDK for Scalar Galaxy API. Use when writing Dart code that calls Scalar Galaxy API with the scalar_galaxy package: installing it, constructing and authenticating the client, and calling API operations."
+description: "Dart SDK for Scalar Galaxy API. Use when writing Dart code that calls Scalar Galaxy API with the galaxy_dart package: installing it, constructing and authenticating the client, and calling API operations."
 ---
 
 # Scalar Galaxy Dart SDK
 
-Generated Dart client for Scalar Galaxy API, published as `scalar_galaxy`. Use the generated client instead of hand-writing HTTP requests.
+Generated Dart client for Scalar Galaxy API, published as `galaxy_dart`. Use the generated client instead of hand-writing HTTP requests.
 
 ## Install
 
 ```sh
-dart pub add scalar_galaxy
-flutter pub add scalar_galaxy
+dart pub add galaxy_dart
+flutter pub add galaxy_dart
 ```
 
 ## Client setup and authentication
 
 ```dart
-import 'package:scalar_galaxy/scalar_galaxy.dart';
+import 'package:galaxy_dart/galaxy_dart.dart';
 
 final client = GalaxyClient.fromEnvironment();
 ```
@@ -36,7 +36,7 @@ Pass credentials to the `GalaxyClient` constructor, or let `GalaxyClient.fromEnv
 ## Calling operations
 
 ```dart
-import 'package:scalar_galaxy/scalar_galaxy.dart';
+import 'package:galaxy_dart/galaxy_dart.dart';
 
 Future<void> main() async {
   final client = GalaxyClient.fromEnvironment();
@@ -71,7 +71,7 @@ try {
 
 - Dart 3.8 or later, or Flutter 3.32 or later.
 - Runs on the Dart VM, in Flutter apps (Android, iOS, macOS, Windows, Linux) and on the web. On the web, integers above 2^53 lose precision, and `fromEnvironment()` reads no environment.
-- If a model name clashes with a Flutter, `dart:io` or other package's type, import this package with a prefix (`import 'package:scalar_galaxy/scalar_galaxy.dart' as scalar_galaxy;`) or `hide` the other name.
+- If a model name clashes with a Flutter, `dart:io` or other package's type, import this package with a prefix (`import 'package:galaxy_dart/galaxy_dart.dart' as galaxy_dart;`) or `hide` the other name.
 
 ## Reference files
 

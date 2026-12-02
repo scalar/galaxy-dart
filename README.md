@@ -27,8 +27,8 @@ The full API of this library can be found in [api.md](./api.md).
 ## Installation
 
 ```sh
-dart pub add scalar_galaxy
-flutter pub add scalar_galaxy
+dart pub add galaxy_dart
+flutter pub add galaxy_dart
 ```
 
 <br />
@@ -36,7 +36,7 @@ flutter pub add scalar_galaxy
 ## Usage
 
 ```dart
-import 'package:scalar_galaxy/scalar_galaxy.dart';
+import 'package:galaxy_dart/galaxy_dart.dart';
 
 Future<void> main() async {
   final client = GalaxyClient.fromEnvironment();
@@ -169,7 +169,7 @@ Generated clients support request timeouts and retry temporary failures such as 
 
 - Dart 3.8 or later, or Flutter 3.32 or later.
 - Runs on the Dart VM, in Flutter apps (Android, iOS, macOS, Windows, Linux) and on the web. On the web, integers above 2^53 lose precision, and `fromEnvironment()` reads no environment.
-- If a model name clashes with a Flutter, `dart:io` or other package's type, import this package with a prefix (`import 'package:scalar_galaxy/scalar_galaxy.dart' as scalar_galaxy;`) or `hide` the other name.
+- If a model name clashes with a Flutter, `dart:io` or other package's type, import this package with a prefix (`import 'package:galaxy_dart/galaxy_dart.dart' as galaxy_dart;`) or `hide` the other name.
 
 <br />
 
