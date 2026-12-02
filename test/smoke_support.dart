@@ -29,12 +29,12 @@ import 'dart:convert' as convert;
 import 'dart:io' as io;
 import 'dart:math' as math;
 
-import 'package:scalar_galaxy/scalar_galaxy.dart' as sdk;
+import 'package:galaxy_dart/galaxy_dart.dart' as sdk;
 import 'package:test/test.dart' as testing;
 
 // Every test file imports this library alone, so the SDK's types its case
 // bodies name come through here.
-export 'package:scalar_galaxy/scalar_galaxy.dart';
+export 'package:galaxy_dart/galaxy_dart.dart';
 
 /// Fingerprint of the case list the generator's smoke runner checks this
 /// suite against (written only for generator tooling). The runner refuses a

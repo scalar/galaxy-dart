@@ -1491,7 +1491,7 @@ final class ApiClient {
       isMasked
           ? message
           : redactQueryCredentials(message, _queryCredentialPattern),
-      name: 'scalar_galaxy',
+      name: 'galaxy_dart',
       level: switch (level) {
         LogLevel.error => 1000,
         LogLevel.warn => 900,

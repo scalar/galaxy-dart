@@ -1,4 +1,4 @@
-name: scalar_galaxy
+name: galaxy_dart
 description: "Dart library to access the Scalar Galaxy API. Works on the Dart VM, in Flutter apps, and on the web."
 version: 0.1.0
 repository: "https://github.com/scalar/galaxy-dart"
