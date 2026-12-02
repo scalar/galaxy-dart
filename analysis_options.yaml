@@ -1,0 +1,10 @@
+include: package:lints/recommended.yaml
+
+formatter:
+  page_width: 80
+
+linter:
+  rules:
+    - prefer_single_quotes
+    - always_declare_return_types
+    - directives_ordering
