@@ -15,7 +15,8 @@ on:
     # rewrites the manifest and the changelog, so this filter can never swallow one.
     paths-ignore:
       - '.github/workflows/**'
-  # Manual fallback only; nothing in the automated chain depends on dispatch.
+  # Manual fallback for this workflow. Publishing does depend on dispatch: the `publish` job
+  # dispatches sdk-release.yml at each release tag, so workflow_dispatch must stay allowed.
   workflow_dispatch:
 
 permissions:
@@ -28,9 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
-      # Consumed by the publish job's checkout: without this mapping the checkout ref would be
-      # empty and the publish would build the triggering branch head instead of the released
-      # tag's exact commit.
+      # Consumed by the publish job's dispatch: without this mapping `--ref` would be empty, the
+      # dispatch would land on the default branch, and sdk-release.yml's tag guard would refuse it.
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
@@ -88,4 +88,102 @@ jobs:
             if [ "$attempt" -lt 3 ]; then sleep $((attempt * 5)); fi
           done
           echo "::error::Could not sync $RELEASE_TAG back to scalar-next after 3 attempts."
+          exit 1
+  publish:
+    needs: release-please
+    # `!cancelled()` keeps publishing even when the back-sync to the integration branch
+    # failed: a raced integration branch must not block the release from reaching its
+    # registry.
+    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    runs-on: ubuntu-latest
+    # The wait on the dispatched publish below has its own 30-minute bound; this only stops a step
+    # that hangs past it. A publish awaiting a reviewer's approval of its release environment is
+    # handed off rather than waited on, so no runner sits idle until someone approves it.
+    timeout-minutes: 45
+    # Starting a workflow run and watching it is all this job does; the publish itself runs in
+    # sdk-release.yml under that workflow's own permissions. `contents: read` lets `gh` read the
+    # workflow file it dispatches.
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      # This package's registry accepts an OIDC publish only from a run whose own ref is the
+      # release tag, and this run's ref is the branch the release PR merged into, so publishing
+      # here would be rejected. A tag pushed with the default GITHUB_TOKEN starts no workflow,
+      # but a workflow_dispatch sent with it does, so the publish is handed to sdk-release.yml
+      # at the tag the release-please job just cut. GitHub dispatches only workflows present on
+      # the repository's GitHub default branch: when this workflow releases from another branch,
+      # this step fails unless sdk-release.yml is on the default branch as well.
+      #
+      # The dispatched run belongs to github-actions[bot], so GitHub notifies no person when it
+      # fails. This job therefore waits on it and fails with it, which puts a failed publish in
+      # the run of the person who merged the release PR. The dispatch prints the URL of the
+      # run it created, which names it exactly; an older `gh` that prints none falls back to
+      # finding the run by tag among dispatches started from a minute before this one. Both waits
+      # make a couple of API calls per poll, every 5 and 30 seconds, and retry a failed poll, so
+      # a transient error does not end the wait early; ten failed polls in a row end it, since
+      # that is a lost credential or a lost run rather than a blip.
+      #
+      # A run in `waiting` is held by its release environment. When the hold is a reviewer's
+      # approval, that reviewer is the one looking at the run, so the job hands off to it there
+      # instead of keeping a runner busy for as long as the approval takes. A wait timer or a
+      # custom protection rule also shows as `waiting` but has no one watching, so that is waited
+      # out like any other run, within the same 30 minutes.
+      - name: Publish from the release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          if ! dispatched=$(gh workflow run sdk-release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"); then
+            echo "::error::Could not start sdk-release.yml at $RELEASE_TAG (gh's error is above). Run sdk-release.yml from the Actions tab at that tag to publish this release. If it is not on the repository's default branch, which GitHub requires for a dispatch from either place, add it there or publish this version by hand."
+            exit 1
+          fi
+          printf '%s\n' "$dispatched"
+          run_id=$(printf '%s\n' "$dispatched" | sed -n 's#.*/actions/runs/\([0-9][0-9]*\).*#\1#p' | head -n 1)
+          if [ -z "$run_id" ]; then
+            started_after=$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)
+            for attempt in $(seq 1 24); do
+              run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sdk-release.yml --event workflow_dispatch \
+                --branch "$RELEASE_TAG" --json databaseId,createdAt \
+                --jq "[.[] | select(.createdAt >= \"$started_after\")][0].databaseId // empty" || true)
+              if [ -n "$run_id" ]; then break; fi
+              sleep 5
+            done
+          fi
+          if [ -z "$run_id" ]; then
+            echo "::error::sdk-release.yml was dispatched at $RELEASE_TAG, but its run did not appear within two minutes. Check the Actions tab for it."
+            exit 1
+          fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          echo "Publishing in $run_url"
+          # A deadline on the clock rather than a poll count, so slow API calls cannot stretch the
+          # wait past the job's timeout and hide the message below behind GitHub's generic one.
+          deadline=$((SECONDS + 1800))
+          failed_polls=0
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            if state=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json status,conclusion \
+              --jq '.status + " " + .conclusion'); then
+              failed_polls=0
+            else
+              failed_polls=$((failed_polls + 1))
+              if [ "$failed_polls" -ge 10 ]; then
+                echo "::error::Could not read the publish run $run_url ten times in a row (gh's error is above); the token may have lost access to it. Check that run for the publish."
+                exit 1
+              fi
+              state=""
+            fi
+            case "$state" in
+              "completed success") echo "Published from $run_url."; exit 0 ;;
+              completed*) echo "::error::The publish run $run_url finished as ${state#completed }."; exit 1 ;;
+              waiting*)
+                if reviewers=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/pending_deployments" \
+                  --jq '[.[].reviewers[]] | length') && [ "${reviewers:-0}" -gt 0 ] 2>/dev/null; then
+                  echo "::notice::The publish run $run_url is waiting for a reviewer to approve its release environment and publishes once approved. GitHub notifies no one if it then fails, so follow it there."
+                  exit 0
+                fi
+                ;;
+            esac
+            sleep 30
+          done
+          echo "::error::The publish run $run_url had not finished after 30 minutes; it may still publish once it does."
           exit 1

@@ -1,0 +1,40 @@
+name: Dart SDK Release
+
+on:
+  # Every release publishes from here: release-please.yml's `publish` job dispatches this
+  # workflow at the tag it just cut, because the registry accepts an OIDC publish only from a
+  # run whose own ref is the release tag, which that workflow's run is not. Dispatch it by hand
+  # at an existing release tag ("Use workflow from" → the tag) to re-run a failed publish.
+  # Never add a workflow_call trigger here — a called workflow runs at its caller's ref.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSIONING_POLICY: manual
+    steps:
+      - name: Require a release tag
+        if: ${{ github.ref_type != 'tag' }}
+        run: |
+          echo "::error::Run this workflow at a release tag (Use workflow from → Tags): the registry accepts a publish only from a run at the release tag."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dart-lang/setup-dart@65eb853c7ba17dde3be364c3d2858773e7144260 # v1.7.2
+        with:
+          sdk: "3.8"
+      - run: dart pub get
+      - run: dart analyze
+      - name: Publish to pub.dev
+        run: |
+          VERSION=$(sed -n "s/^version: //p" pubspec.yaml)
+          if curl -sf "https://pub.dev/api/packages/galaxy_dart/versions/${VERSION}" -o /dev/null; then
+            echo "galaxy_dart@${VERSION} already on pub.dev, skipping"
+          else
+            dart pub publish --force
+          fi
