@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/scalar/galaxy-dart/compare/v0.2.0...v0.2.1) (2026-12-03)
+
+
+### Chores
+
+* **api:** update SDK repository content ([b77a1ac](https://github.com/scalar/galaxy-dart/commit/b77a1acda88ffb4eb2aa87dc3968fbff955feaa1))
+
 ## [0.2.0](https://github.com/scalar/galaxy-dart/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
