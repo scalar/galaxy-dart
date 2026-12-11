@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import 'printed_url.dart';
 import 'sse.dart';
 
 /// The base class of every exception this SDK throws.
@@ -61,14 +62,22 @@ abstract final class ApiException extends GalaxyException {
   /// [fetching] names where a signed-URL fetch went, its origin and path,
   /// and [uploading] where a signed upload went, for the message to say whose
   /// answer this is.
+  ///
+  /// The message quotes what the body says went wrong, which the server
+  /// chooses and can echo a URL with its credentials, so that text goes
+  /// through [printed] first: the client passes its own, which also knows
+  /// the API's query credential names, and the default is the shared rule
+  /// with the common names ([redactPrintedText]). [body] keeps the text as
+  /// sent.
   factory ApiException.fromResponse({
     required int statusCode,
     required Map<String, String> headers,
     Object? body,
     String? fetching,
     String? uploading,
+    String Function(String text) printed = redactPrintedText,
   }) {
-    final described = _describe(statusCode, body);
+    final described = _describe(statusCode, body, printed);
     final message = fetching != null
         ? '$described (fetching $fetching)'
         : uploading != null
@@ -127,7 +136,11 @@ abstract final class ApiException extends GalaxyException {
   /// The server chooses that text, so it is kept to one line of at most
   /// [_messageLimit] characters: a newline would forge another log line, and
   /// a control character would reach the terminal the log is read on.
-  static String _describe(int statusCode, Object? body) {
+  static String _describe(
+    int statusCode,
+    Object? body,
+    String Function(String text) printed,
+  ) {
     final found = switch (body) {
       final String text => text,
       {'message': final String text} when text.isNotEmpty => text,
@@ -138,7 +151,9 @@ abstract final class ApiException extends GalaxyException {
       _ => null,
     };
     if (found == null || found.trim().isEmpty) return '$statusCode';
-    return '$statusCode: ${_oneLine(found, _messageLimit)}';
+    // Masked before it is cut, so a credential cut in half cannot slip past
+    // the mask.
+    return '$statusCode: ${_oneLine(printed(found), _messageLimit)}';
   }
 
   /// The most characters of the body's message [message] carries.
@@ -343,16 +358,17 @@ final class ServerSentEventException extends GalaxyException {
   ///
   /// With [errorProperty], the message is that member of the event's JSON
   /// data, when the data is an object holding it; otherwise, and without
-  /// one, it is the whole data. The server chooses that text, so it is kept
-  /// to one line of at most [ApiException._messageLimit] characters, as an
-  /// [ApiException]'s message is; the full data stays on [event].
+  /// one, it is the whole data. The server chooses that text, so it is
+  /// printed by the shared rule ([redactPrintedText]) and kept to one line of
+  /// at most [ApiException._messageLimit] characters, as an [ApiException]'s
+  /// message is; the full data stays on [event].
   ServerSentEventException(
     this.event, {
     required this.headers,
     String? errorProperty,
   }) : super(
          'Stream error: '
-         '${_oneLine(_detail(event.data, errorProperty), ApiException._messageLimit)}',
+         '${_oneLine(redactPrintedText(_detail(event.data, errorProperty)), ApiException._messageLimit)}',
        );
 
   /// The part of [data] the message reports: its [errorProperty] member,

@@ -15,6 +15,7 @@ import 'auth.dart';
 import 'connection_options.dart';
 import 'exceptions.dart';
 import 'platform/platform.dart';
+import 'printed_url.dart';
 import 'query.dart';
 import 'request_options.dart';
 import 'upload_file.dart';
@@ -231,6 +232,22 @@ final class ApiClient {
     for (final credential in _credentials.values)
       if (credential case ApiKeyQuery(:final name)) name,
   };
+
+  /// [text] as this client prints it, in a log line or an error message: the
+  /// shared rule for printed text ([redactPrintedText]) with its own query
+  /// credentials as extra keys, which [redactQueryCredentials] also masks in
+  /// every other spelling it knows (percent-encoded too).
+  ///
+  /// The user info pass runs first, as the shared rule orders it: a
+  /// credential name inside a user info (`//u&key=p@host`) must not let the
+  /// query pass mask the `@` away before the user info is found.
+  String _printed(String text) => redactPrintedQuery(
+    redactQueryCredentials(
+      redactPrintedUserInfo(text),
+      _queryCredentialPattern,
+    ),
+    _queryCredentialNames,
+  );
   final String? _idempotencyHeader;
   final PlatformConnection _connection;
   final http.Client _httpClient;
@@ -312,7 +329,8 @@ final class ApiClient {
           json = text;
         } else {
           throw ApiResponseValidationException(
-            'The response body is not valid JSON: ${error.message}',
+            'The response body is not valid JSON: '
+            '${_printed(error.message)}',
             body: text,
             statusCode: response.statusCode,
             headers: headers,
@@ -334,9 +352,9 @@ final class ApiClient {
         ),
       );
     } on TypeError catch (error) {
-      throw _invalidBody(error, text, response);
+      throw _invalidBody(error, text, response, _printed);
     } on FormatException catch (error) {
-      throw _invalidBody(error, text, response);
+      throw _invalidBody(error, text, response, _printed);
     }
   }
 
@@ -520,8 +538,7 @@ final class ApiClient {
         ? _url(request, auth.query)
         : _signedUrl(request, signed);
     var logUrl =
-        signed?.display ??
-        _redactedUrl(url, _queryCredentialNames, _queryCredentialPattern);
+        signed?.display ?? _redactedUrl(url, _queryCredentialNames, _printed);
     var origin = _origin(url);
     // Stops the request on demand: see [SignedUrlRequest.cancel].
     final cancel = signed?.cancel;
@@ -623,6 +640,7 @@ final class ApiClient {
             url: hop.url,
             logUrl: hop.logUrl,
             redact: signed?.redact,
+            printed: _printed,
             signedUrl: signed,
             countsProgress: countsProgress,
             // A URL on a host this client was never configured for goes
@@ -1086,7 +1104,7 @@ final class ApiClient {
     return _Hop(
       method: toGet ? 'GET' : hop.method,
       url: url,
-      logUrl: _redactedUrl(url, _queryCredentialNames, _queryCredentialPattern),
+      logUrl: _redactedUrl(url, _queryCredentialNames, _printed),
       headers: headers.toMap(),
       body: body,
       leftOrigin: leftOrigin,
@@ -1444,6 +1462,7 @@ final class ApiClient {
           : _redactedJson(_errorBody(bytes, signed.redact), signed.redact),
       fetching: signed != null && signed.upload == null ? signed.display : null,
       uploading: signed?.upload != null ? signed?.display : null,
+      printed: _printed,
     );
     // The exception's own `toString` names its type: `runtimeType` is
     // minified on the web and in obfuscated builds.
@@ -1485,12 +1504,13 @@ final class ApiClient {
   /// header line is masked value by value instead ([_redactHeaders]), since
   /// a masked value runs to the next whitespace and would take the `,` that
   /// ends it, here as much as on the joined map.
+  ///
+  /// Every line goes through [_printed]: the user info of any URL it quotes
+  /// and every credential query value, the API's own and the common ones.
   void _log(LogLevel level, String message, {bool isMasked = false}) {
     if (_logLevel == LogLevel.off || level.index > _logLevel.index) return;
     developer.log(
-      isMasked
-          ? message
-          : redactQueryCredentials(message, _queryCredentialPattern),
+      isMasked ? message : _printed(message),
       name: 'galaxy_dart',
       level: switch (level) {
         LogLevel.error => 1000,
@@ -1511,9 +1531,7 @@ final class ApiClient {
     final secret = {..._credentialHeaderNames, 'set-cookie'};
     return {
       for (final MapEntry(:key, :value) in headers.entries)
-        key: secret.contains(key.toLowerCase())
-            ? '***'
-            : redactQueryCredentials(value, _queryCredentialPattern),
+        key: secret.contains(key.toLowerCase()) ? '***' : _printed(value),
     }.toString();
   }
 }
@@ -1757,8 +1775,12 @@ ApiResponseValidationException _invalidBody(
   Object error,
   String text,
   http.StreamedResponse response,
+  String Function(String text) printed,
 ) => ApiResponseValidationException(
-  'The response body does not match the documented shape: $error',
+  // The decoder's error can quote an excerpt of the body, so it is printed
+  // as the client prints text; [body] keeps the text as sent.
+  'The response body does not match the documented shape: '
+  '${printed('$error')}',
   body: text,
   statusCode: response.statusCode,
   headers: response.headers,
@@ -1847,29 +1869,32 @@ final Random _secureRandom = () {
   }
 }();
 
-/// [url] with the values of the [names] query parameters replaced by `***`,
-/// for logging, and any credential nested in another parameter's value
-/// masked through [pattern].
+/// [url] as logs and error messages print it, through [printed]: its user
+/// info, when it has any, and every credential query value replaced by
+/// `***`. Only the printed form changes, never the URL a request goes to.
 ///
-/// Every other value goes through [redactQueryCredentials] because it can
-/// hold a whole URL, percent-encoded, carrying a credential of its own, as a
-/// `return_to` echoing the request does.
-String _redactedUrl(Uri url, Set<String> names, RegExp? pattern) {
-  if ((names.isEmpty && pattern == null) || !url.hasQuery) return '$url';
+/// The values of the [names] query parameters are masked by their decoded
+/// name first, so a name the URL spells percent-encoded is caught too.
+String _redactedUrl(
+  Uri url,
+  Set<String> names,
+  String Function(String) printed,
+) {
+  if (names.isEmpty || !url.hasQuery) return printed('$url');
   final query = url.query.split('&').map((pair) {
     final name = pair.split('=').first;
     return names.contains(Uri.decodeQueryComponent(name))
-        ? '$name=***'
-        : redactQueryCredentials(pair, pattern);
+        ? '$name=$printedUrlMask'
+        : pair;
   });
-  return '${url.replace(query: query.join('&'))}';
+  return printed('${url.replace(query: query.join('&'))}');
 }
 
 /// [text] with the value of every query credential [pattern] matches
 /// replaced by `***`, or [text] itself when [pattern] is `null`.
 String redactQueryCredentials(String text, RegExp? pattern) => pattern == null
     ? text
-    : text.replaceAllMapped(pattern, (match) => '${match[1]}***');
+    : text.replaceAllMapped(pattern, (match) => '${match[1]}$printedUrlMask');
 
 /// The pattern [redactQueryCredentials] masks the [names] query parameters'
 /// values with, or `null` when there is no name to mask.
@@ -1884,9 +1909,11 @@ String redactQueryCredentials(String text, RegExp? pattern) => pattern == null
 /// The value then runs to the next literal `&`, `#` or whitespace: an encoded
 /// `%26` may end a nested value, but stopping there would leak the rest of a
 /// value a sloppy encoder left half-encoded, and masking too much is
-/// harmless. `<`, `>` and `"` end it too, since no valid URL carries them
-/// unencoded, so a `Link` header's `<url>` or a quoted URL keeps its closing
-/// delimiter. `'` does not: a query value can hold it raw.
+/// harmless. `<`, `>`, `"` and a backtick end it too, since no valid URL
+/// carries them unencoded, so a `Link` header's `<url>` or a quoted URL keeps
+/// its closing delimiter, and so do the JSON escapes `\u0026`, `\u003c` and
+/// `\u003e`, where the shared query pass stops. `'` does not: a query value can
+/// hold it raw.
 ///
 /// No quantifier nests inside another, so matching stays linear however
 /// hostile the text.
@@ -1901,7 +1928,15 @@ RegExp? queryCredentialPattern(Set<String> names) {
       '(?:[?&;]|%(?:25)*(?:${_hexPattern(0x3f)}|26|'
       '${_hexPattern(0x3b)})|\\\\u0026)';
   final equals = '(?:=|%(?:25)*${_hexPattern(0x3d)})';
-  return RegExp('($separator(?:${spellings.join('|')})$equals)[^&#\\s<>"]*');
+  return RegExp(
+    // The value stops wherever the shared query pass's does (a backtick, and
+    // the JSON escapes of `&`, `<` and `>`) or sooner, never later, so after
+    // the user info pass this never masks text that pass would keep. Only
+    // ASCII whitespace ends it, as in that pass: `\\s` would also stop at a
+    // no-break space and print the rest of a percent-encoded name's value.
+    '($separator(?:${spellings.join('|')})$equals)'
+    '(?:[^&#\\x09-\\x0d\\x20<>"`\\\\]|\\\\(?!u00(?:26|3[cCeE])))*',
+  );
 }
 
 /// A pattern matching [name] in every spelling a URL can carry it in: each
@@ -2479,6 +2514,7 @@ final class _Attempt {
     required this.url,
     required this.logUrl,
     this.redact,
+    required this.printed,
     this.signedUrl,
     this.countsProgress = false,
     this.ownClient,
@@ -2506,6 +2542,10 @@ final class _Attempt {
   /// What a transport failure's message, and a logged body, go through
   /// before anyone sees them; `null` for the client's usual redaction.
   final String Function(String text)? redact;
+
+  /// How the client prints text: the user info of every URL and every
+  /// credential query value masked, for a transport failure's message.
+  final String Function(String text) printed;
 
   /// The signed URL this attempt went to, when it went to one: the request's
   /// own, or the one a retry signed afresh (see [SignedUrlRequest.resign]),
@@ -2755,12 +2795,16 @@ final class _Attempt {
 
   /// [error] as the exception the caller sees.
   ///
-  /// `package:http` puts the request URL, whose query may carry a
-  /// credential, into its exceptions. So the message spells the URL in its
+  /// `package:http` puts the request URL, whose user info or query may carry
+  /// a credential, into its exceptions. So the message spells the URL in its
   /// redacted form, and when the two differ the cause is a
   /// `ClientException` carrying the redacted URL in place of the original.
   ApiConnectionException _wrap(Exception error) {
-    final redacts = redact != null || logUrl != '$url';
+    // A transport can also quote a URL of its own with user info or a query
+    // credential (a proxy's), which the caller's copy of the text must not
+    // carry either.
+    final redacts =
+        redact != null || logUrl != '$url' || printed('$error') != '$error';
     final cause = redacts ? _redactedCause(error) : error;
     if (_isTimedOut) {
       return ApiTimeoutException(_timeoutMessage, cause: cause);
@@ -2779,11 +2823,49 @@ final class _Attempt {
       http.ClientException(:final message) => message,
       _ => '$error',
     }),
-    Uri.parse(logUrl),
+    _redactedUri(),
   );
+
+  /// [logUrl] as a [Uri] for the rebuilt cause. The printed form can stop
+  /// being a parseable URL (an `@` in the path masks the host with it, and a
+  /// `:` after that `@` reads as a port), so then it falls back to [url]'s
+  /// scheme, host, port and path, with no user info and no query to leak.
+  Uri _redactedUri() =>
+      Uri.tryParse(logUrl) ??
+      Uri(
+        scheme: url.scheme,
+        host: url.host,
+        port: url.hasPort ? url.port : null,
+        path: url.path,
+      );
 
   /// [text] with the request URL taken out: by [redact] when the attempt
   /// has one, and otherwise by spelling the URL in its redacted form.
-  String _redacted(String text) =>
-      redact?.call(text) ?? text.replaceAll('$url', logUrl);
+  ///
+  /// [redact] masks only a signed URL's query, so the text then goes through
+  /// [printed] either way: the user info of every URL it quotes and every
+  /// credential query value, in whatever spelling the transport used. The
+  /// request URL's own user info is also masked by name, as `Uri` spells it
+  /// and decoded, for a message that quotes it without the `//` before it.
+  String _redacted(String text) {
+    var masked = redact?.call(text) ?? text.replaceAll('$url', logUrl);
+    final userInfo = url.userInfo;
+    if (userInfo.isNotEmpty) {
+      masked = masked.replaceAll('$userInfo@', '$printedUrlMask@');
+      // Decoded too: a decoded `?`, `#`, whitespace, `"`, `<`, `>` or backtick
+      // in the password ends the free-text run before its `@`, so only the
+      // name catches that spelling.
+      try {
+        final decoded = Uri.decodeComponent(userInfo);
+        if (decoded != userInfo) {
+          masked = masked.replaceAll('$decoded@', '$printedUrlMask@');
+        }
+      } on FormatException {
+        // Not percent-encoded validly, so no decoded spelling to mask.
+      }
+    }
+    // Last, so the free-text pass cannot break up a spelling the names above
+    // still need.
+    return printed(masked);
+  }
 }
