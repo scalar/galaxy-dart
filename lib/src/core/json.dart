@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'exceptions.dart';
+import 'printed_url.dart';
 
 /// Whether [a] and [b] are equal, comparing lists element by element and maps
 /// entry by entry, however deeply they nest.
@@ -126,7 +127,8 @@ ApiResponseValidationException _invalidWebhookPayload(
   String body,
   Object error,
 ) => ApiResponseValidationException(
-  'Could not decode the webhook payload: $error',
+  // The decoder's error can quote an excerpt of the payload.
+  'Could not decode the webhook payload: ${redactPrintedText('$error')}',
   body: body,
   cause: error,
 );

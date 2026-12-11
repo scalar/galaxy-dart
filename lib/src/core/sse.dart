@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'exceptions.dart';
+import 'printed_url.dart';
 
 /// The most bytes one unfinished line, or one event's data, may hold before
 /// the stream fails with an [ApiResponseValidationException]: 64 MiB. A
@@ -51,7 +52,9 @@ final class ServerSentEvent {
   /// raw [data] as the body.
   ApiResponseValidationException _invalid(Object error) =>
       ApiResponseValidationException(
-        'Could not decode the `$event` event: $error',
+        // The decoder's error can quote an excerpt of the event's data.
+        'Could not decode the `$event` event: '
+        '${redactPrintedText('$error')}',
         body: data,
         cause: error,
       );
@@ -151,7 +154,7 @@ Stream<T> decodeJsonLines<T>(
 /// The exception [decodeJsonLines] throws for a [line] it cannot decode.
 ApiResponseValidationException _invalidLine(String line, Object error) =>
     ApiResponseValidationException(
-      'Could not decode a streamed line: $error',
+      'Could not decode a streamed line: ${redactPrintedText('$error')}',
       body: line,
       cause: error,
     );
