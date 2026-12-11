@@ -1,100 +1,74 @@
 name: Release Please
 
+# scalar: release cut by platform
+#
+# When a human merges the platform-managed release PR into main, the Scalar platform
+# cuts the tag and GitHub Release with the Scalar app (the line above is what tells it this
+# workflow expects that) and merges the release back into scalar-next. This workflow only
+# publishes that release. If a ruleset restricts creating `v*` tags, add the Scalar app to its
+# bypass list.
+
 on:
-  # A release is cut when a human merges the platform-managed release PR into
-  # main (the PR's base, so its diff shows the full pending release).
-  # Every other push here runs release-please as well — commits written straight to
-  # this branch included — and cuts nothing, there being no release commit at the tip.
-  push:
-    branches:
-      - main
-    # The Scalar platform pushes these workflow files straight to main to keep them
-    # current between releases; that is bookkeeping, never a release. Running anyway is worse
-    # than pointless on a branch that has not been handed a .release-please-manifest.json yet —
-    # release-please fails the run outright when it cannot read one. A release commit always
-    # rewrites the manifest and the changelog, so this filter can never swallow one.
-    paths-ignore:
-      - '.github/workflows/**'
-  # Manual fallback for this workflow. Publishing does depend on dispatch: the `publish` job
-  # dispatches sdk-release.yml at each release tag, so workflow_dispatch must stay allowed.
-  workflow_dispatch:
+  # A release created by an app starts workflows from the files in the tagged commit, so this
+  # runs only for releases of commits that carry this file.
+  release:
+    types: [published]
 
 permissions:
-  contents: write
-  # Required to update the merged release PR's autorelease labels after tagging.
-  pull-requests: write
+  contents: read
 
 jobs:
-  release-please:
+  release:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      # Consumed by the publish job's dispatch: without this mapping `--ref` would be empty, the
-      # dispatch would land on the default branch, and sdk-release.yml's tag guard would refuse it.
+      # Consumed by the publish job's dispatch, and empty for a release this workflow does not
+      # publish, which skips that job. A `--ref` left empty would land the dispatch on the
+      # default branch, where sdk-release.yml's tag guard refuses it.
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        id: release
-        with:
-          target-branch: main
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
-          # Release PRs are opened and updated by the Scalar platform with its own
-          # credential (so their CI runs without manual approval); this workflow only
-          # cuts the tag + GitHub Release once a release PR is merged.
-          skip-github-pull-request: true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ steps.release.outputs.release_created == 'true' }}
         with:
-          fetch-depth: 0
-      # Merging the release PR into main is itself the promotion, but the
-      # version bump and changelog must also land back on scalar-next, or the next
-      # release PR would propose this release again. A real merge (never a plain
-      # commit push) so a squash- or rebase-merged release PR syncs just as well; the
-      # non-conventional message keeps the sync commit out of future changelogs.
-      #
-      # The Scalar platform merges main into scalar-next itself when the release
-      # PR merges, so this step routinely races it. The sync is done once the release commit
-      # is an ancestor of scalar-next, whoever merged it, so that is checked before every
-      # attempt. A rejected push retries from a fresh fetch rather than failing the release
-      # run. Plain (non-force) push on purpose: a concurrent regeneration push is never
-      # discarded, and a sync that still cannot land after the retries fails loudly.
-      - name: Sync release back to scalar-next
-        if: ${{ steps.release.outputs.release_created == 'true' }}
+          persist-credentials: false
+      # Publishes only a release the platform cut for this release line: another generator that
+      # still releases from this repository, or a release made by hand, publishes nothing here.
+      # The platform marks the releases it cuts, the tag must be the version the release commit
+      # itself records, and that commit must be on main.
+      - name: Check the release
+        id: release
         env:
-          RELEASE_SHA: ${{ steps.release.outputs.sha }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: main
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Explicit `|| return 1`s because `set -e` does not apply inside a function called
-          # as a condition, and a failed merge must never fall through to a no-op push.
-          sync_release() {
-            git fetch origin scalar-next || return 1
-            if git merge-base --is-ancestor "$RELEASE_SHA" origin/scalar-next; then
-              echo "$RELEASE_TAG is already on scalar-next."
-              return 0
-            fi
-            git checkout -B scalar-next origin/scalar-next || return 1
-            if ! git merge --no-edit -m "Sync release $RELEASE_TAG back to scalar-next" "$RELEASE_SHA"; then
-              git merge --abort
-              return 1
-            fi
-            git push origin scalar-next
-          }
-          for attempt in 1 2 3; do
-            if sync_release; then exit 0; fi
-            echo "Attempt $attempt of 3 to sync $RELEASE_TAG back to scalar-next failed."
-            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 5)); fi
-          done
-          echo "::error::Could not sync $RELEASE_TAG back to scalar-next after 3 attempts."
-          exit 1
+          # The tag and the committed version are printed in workflow commands, so only a value
+          # made of tag or version characters is shown as-is. Anyone can name a tag.
+          shown_tag=$RELEASE_TAG
+          [[ "$shown_tag" =~ ^[0-9A-Za-z._+/-]+$ ]] || shown_tag="the release tag"
+          case "$RELEASE_BODY" in
+            *'<!-- scalar-release -->'*) ;;
+            *)
+              echo "::notice::$shown_tag was not cut by the Scalar platform; nothing to publish."
+              exit 0
+              ;;
+          esac
+          version=$(jq -r '."."' .release-please-manifest.json)
+          if [ "$RELEASE_TAG" != "v$version" ]; then
+            shown_version="v$version"
+            [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || shown_version="an unreadable version"
+            echo "::notice::$shown_tag does not match the version this commit records ($shown_version); nothing to publish."
+            exit 0
+          fi
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$RELEASE_BRANCH...$GITHUB_SHA" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::notice::$shown_tag is not a commit on $RELEASE_BRANCH; nothing to publish."
+            exit 0
+          fi
+          echo "tag_name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
   publish:
-    needs: release-please
-    # `!cancelled()` keeps publishing even when the back-sync to the integration branch
-    # failed: a raced integration branch must not block the release from reaching its
-    # registry.
-    if: ${{ !cancelled() && needs.release-please.outputs.release_created == 'true' }}
+    needs: release
+    # Empty when the release job found a release this workflow does not publish.
+    if: ${{ needs.release.outputs.tag_name != '' }}
     runs-on: ubuntu-latest
     # The wait on the dispatched publish below has its own 30-minute bound; this only stops a step
     # that hangs past it. A publish awaiting a reviewer's approval of its release environment is
@@ -107,17 +81,15 @@ jobs:
       actions: write
       contents: read
     steps:
-      # This package's registry accepts an OIDC publish only from a run whose own ref is the
-      # release tag, and this run's ref is the branch the release PR merged into, so publishing
-      # here would be rejected. A tag pushed with the default GITHUB_TOKEN starts no workflow,
-      # but a workflow_dispatch sent with it does, so the publish is handed to sdk-release.yml
-      # at the tag the release-please job just cut. GitHub dispatches only workflows present on
-      # the repository's GitHub default branch: when this workflow releases from another branch,
-      # this step fails unless sdk-release.yml is on the default branch as well.
+      # This package's registry accepts an OIDC publish only from a push or workflow_dispatch
+      # run at the release tag, never from a run a published release started, so the publish is
+      # handed to sdk-release.yml, dispatched at the tag the platform cut. GitHub dispatches only workflows present on the repository's
+      # GitHub default branch: when this workflow releases from another branch, this step fails
+      # unless sdk-release.yml is on the default branch as well.
       #
       # The dispatched run belongs to github-actions[bot], so GitHub notifies no person when it
       # fails. This job therefore waits on it and fails with it, which puts a failed publish in
-      # the run of the person who merged the release PR. The dispatch prints the URL of the
+      # the run the release started. The dispatch prints the URL of the
       # run it created, which names it exactly; an older `gh` that prints none falls back to
       # finding the run by tag among dispatches started from a minute before this one. Both waits
       # make a couple of API calls per poll, every 5 and 30 seconds, and retry a failed poll, so
@@ -132,7 +104,7 @@ jobs:
       - name: Publish from the release tag
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag_name }}
         run: |
           if ! dispatched=$(gh workflow run sdk-release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"); then
             echo "::error::Could not start sdk-release.yml at $RELEASE_TAG (gh's error is above). Run sdk-release.yml from the Actions tab at that tag to publish this release. If it is not on the repository's default branch, which GitHub requires for a dispatch from either place, add it there or publish this version by hand."

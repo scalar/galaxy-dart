@@ -2,8 +2,8 @@ name: Dart SDK Release
 
 on:
   # Every release publishes from here: release-please.yml's `publish` job dispatches this
-  # workflow at the tag it just cut, because the registry accepts an OIDC publish only from a
-  # run whose own ref is the release tag, which that workflow's run is not. Dispatch it by hand
+  # workflow at the released tag, because the registry accepts an OIDC publish only from a
+  # push or workflow_dispatch run at the release tag, not from a release. Dispatch it by hand
   # at an existing release tag ("Use workflow from" → the tag) to re-run a failed publish.
   # Never add a workflow_call trigger here — a called workflow runs at its caller's ref.
   workflow_dispatch:
